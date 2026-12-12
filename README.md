@@ -1,5 +1,15 @@
 # OpenDesign Go for DSH
 
+> **维护状态：已停止维护（2026-12-12）。**
+>
+> 我最近比较忙，没有精力继续维护和开发这个插件。之后的宿主版本适配、缺陷修复和新功能都不会再跟进，`0.1.24` 是最后一个版本。
+>
+> 它现在还能装、还能用，只是不会再变了。如果你还需要它，请直接 fork 一份自己维护：MIT 许可，改什么、发不发版都不用问我。
+>
+> 已知的最后一处不兼容：DSH `0.2.3-alpha.2` 起 `@deepseek-ai/dsh-llm` 不再导出 `assertUsableApiKey`，插件在这之后的宿主上会加载失败，原因见 [#10](https://github.com/EliteOtaku/dsh-opendesign-go/issues/10)，可用改法见 [#11](https://github.com/EliteOtaku/dsh-opendesign-go/pull/11)。
+>
+> 已经提了 issue / PR 但还在等回复的朋友，抱歉久等。回复都写在各自的讨论串里了，感谢你们的厚爱。
+
 在 DSH 里使用 OpenDesign 订阅的模型（Go 为 14 个，Plus / Pro / Max 更多）：推理走 OpenAI 风格的 `chat/completions` 或 `responses`，额度、用量和多账号都在设置页里。
 
 ![OpenDesign Go 设置页：启用开关、输入框额度开关与账号列表](docs/images/setup.png)
