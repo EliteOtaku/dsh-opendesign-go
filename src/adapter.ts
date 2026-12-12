@@ -22,12 +22,12 @@ import {
   LlmError,
   QUOTA_EXCEEDED_CODE,
   ToolCallId,
-  assertUsableApiKey,
   attributionHeaders,
   errorChain,
 } from '@deepseek-ai/dsh-llm'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { accountsOf } from './accounts.ts'
+import { assertUsableApiKey } from './api-key.ts'
 import type {
   FinishReason,
   GenerateOptions,
