@@ -2,6 +2,40 @@
 
 版本号与 GitHub 的 `vX.Y.Z` 标签一一对应。安装方式见 [README](README.md)。
 
+## 未发布
+
+让插件在 DSH 0.3.0 上重新加载起来：`@deepseek-ai/dsh-llm` 在 0.3.0 移除了 `assertUsableApiKey`。
+
+### 现象
+
+在 DSH 0.3.0-rc.1 上，插件以「启动时没能加载」停在插件列表里，模型选择器里没有 OpenDesign Go 的路由。宿主日志的原话是：
+
+```
+failed to import: SyntaxError: The requested module '@deepseek-ai/dsh-llm'
+does not provide an export named 'assertUsableApiKey'
+```
+
+### 原因
+
+DSH 0.3.0 把 `normalizeApiKey` 与 `assertUsableApiKey` 从 `@deepseek-ai/dsh-llm` 移出，只在 `@deepseek-ai/dsh-credentials` 里重新导出了 `normalizeApiKey`。`src/adapter.ts` 与 `src/index.ts` 仍从 `@deepseek-ai/dsh-llm` 取 `assertUsableApiKey`，ESM 静态导入在模块求值之前就失败，整份插件连同设置页、额度卡片一起没有挂上。
+
+### 改法
+
+新增 `src/api-key.ts`，把这条诊断收回插件自己手里，不再依赖宿主导出：
+
+1. `normalizeApiKey(raw)` 与 `assertUsableApiKey(raw, pkg, ref)` 的判据、文案与错误码，与原 `@deepseek-ai/dsh-llm` 版本逐字一致：先裁空白，再要求落在可打印 ASCII 内，不合格抛 `INVALID_CREDENTIAL`。
+2. `src/adapter.ts` 与 `src/index.ts` 改为从 `./api-key.ts` 导入；三处调用点未动。
+
+**为什么不照 0.3.0 迁移指引直接换成 `@deepseek-ai/dsh-credentials` 的 `normalizeApiKey`：** 那个导出在 0.2.x 的 `dsh-credentials` 里不存在（0.2.0-rc.1 与 0.2.2-rc.5 都没有），而本插件仍声明 `dsh >= 0.2.0-rc.1`。直接换等于用 0.2.x 用户的可用性去换 0.3.0 用户的可用性。规则本身只有四行正则，放在插件里能让两代宿主同时成立。
+
+如果更希望跟随宿主导出、并把 `engines.dsh` 提到 `>=0.3.0-rc.1`，这条改动可以等量替换成一次导入来源的变更，其余不动。
+
+### 验证
+
+1. `npm run typecheck`、`npm run compile`、`npm run check:dist`、`npm test`（511 项）、`npm run verify:load` 全绿；devDependencies 仍是 0.2.1-rc.2，即老宿主回归。
+2. 逐项核对产物对宿主的全部具名导入在 0.3.0-rc.1 里是否存在：`dsh-llm` 16 项，`dsh-credentials`、`dsh-home-paths`、`dsh-launch-environment`、`dsh-tools` 各 1 项，除本次被移除的 `assertUsableApiKey` 外全部存在。也就是说，这一处就是 0.3.0 下唯一的阻塞点，别处不需要跟着改。
+3. 在 DSH 0.3.0-rc.1 实机上重载插件，宿主日志由 `already not running=1`（附上述 `SyntaxError`）变为 `already not running=0 newly not running=0 still stopped=0`，插件恢复挂载。
+
 ## 0.1.24
 
 修额度卡片停在同一次读数上不动，以及一次读取失败就把已有数字清空（[PR #6](https://github.com/EliteOtaku/dsh-opendesign-go/pull/6)，作者 Harvey-Will）。
