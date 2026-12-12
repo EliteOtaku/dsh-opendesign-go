@@ -45,7 +45,7 @@ const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
  * that reason. Reaching it needs the peer range to admit a prerelease, which it
  * does: the host itself checks peers with `includePrerelease: true`.
  */
-const HOSTS = (process.env.HOST_MATRIX_VERSIONS ?? '0.2.0-rc.1,0.2.0-rc.2,0.2.1-rc.2,0.2.2-alpha.2')
+const HOSTS = (process.env.HOST_MATRIX_VERSIONS ?? '0.2.0-rc.1,0.2.0-rc.2,0.2.1-rc.2,0.2.2-alpha.2,0.3.0-rc.1')
   .split(',')
   .map((v) => v.trim())
   .filter(Boolean)

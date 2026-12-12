@@ -1,7 +1,7 @@
 {
   "name": "dsh-opendesign-go",
-  "version": "0.1.24",
-  "description": "OpenDesign Go plan model provider, usage display and account management for DeepSeek Harness",
+  "version": "0.1.25",
+  "description": "OpenDesign Go plan model provider, usage display and account management for DeepSeek Harness. Unmaintained from 0.1.25 — fork to continue.",
   "type": "module",
   "license": "MIT",
   "repository": {

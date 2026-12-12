@@ -45,7 +45,10 @@ import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import { retainedReading } from './usage-contract.ts'
 import type { UsageSnapshot } from './usage-contract.ts'
 
-/** How often a failed quota read is retried before giving up for the session. */
+/** Failed attempts at the steady interval before the reads back off.
+ *
+ * Reaching the cap no longer stops the polling: it selects the first backoff
+ * step, so a source that stays down still refreshes the card every hour. */
 const MAX_USAGE_RETRIES = 6
 
 
@@ -454,6 +457,9 @@ export function apply(ctx: Context, raw?: Partial<OpenDesignConfig> | LiveConfig
     `${config.useVelaCredential}|${config.sessionRef}|${config.workspaceId}|${config.refreshNonce}`
   let lastUsageKey = quotaKey(current())
   let retries = 0
+  // Timestamp of the previous attempt, which the backoff measures against.
+  // Negative infinity because nothing has been tried yet on the first tick.
+  let lastAttemptAt = Number.NEGATIVE_INFINITY
   /** Read once, recording whether the result was usable. */
   const tick = (force: boolean): void => {
     const config = current()
@@ -468,8 +474,10 @@ export function apply(ctx: Context, raw?: Partial<OpenDesignConfig> | LiveConfig
       retries,
       maxRetries: MAX_USAGE_RETRIES,
       wantsUsage: wantsUsage(),
+      sinceLastAttemptMs: Date.now() - lastAttemptAt,
     })) return
     if (!changed) retries += 1
+    lastAttemptAt = Date.now()
     // A configuration change — including the refresh button's nonce — means
     // someone is waiting on this number, so it is published at once instead of
     // waiting out the publish throttle.

@@ -45,6 +45,14 @@ interface ChatMessage {
   readonly content: ChatContent
   readonly tool_calls?: readonly ChatToolCall[]
   readonly tool_call_id?: string
+  /**
+   * Replayed thinking of an assistant turn.
+   *
+   * Optional and absent by default: the field exists only when the caller opts
+   * into replay and the turn actually thought. An empty string is never sent,
+   * because it would claim the turn reasoned and thought nothing.
+   */
+  readonly reasoning_content?: string
 }
 
 /**
@@ -78,9 +86,10 @@ function unsupportedBlock(message: string): LlmError {
 /**
  * Split one block list into visible text and inline images.
  *
- * Reasoning is deliberately not echoed back: the provider derives it per
- * request and rejects a client-supplied copy. Tool blocks are projected by the
- * caller, so they contribute nothing here.
+ * Reasoning is never part of the returned text: a user, system or tool turn has
+ * none, and an assistant turn replays it only through an explicit opt-in (see
+ * {@link toChatMessages}). Tool blocks are projected by the caller, so they
+ * contribute nothing here.
  *
  * An image the route cannot carry is replaced by its harness placeholder text
  * rather than throwing: a conversation that already contains an image must stay
@@ -145,12 +154,6 @@ function contentOf(text: string, images: readonly string[]): ChatContent {
 }
 
 /**
- * Project one assistant message, including its tool calls.
- * @param content - assistant content blocks.
- * @param resolveImage - route image resolver, absent for text-only routes.
- * @returns the wire message, or undefined when it would carry nothing.
- */
-/**
  * Visible text of an assistant turn, ignoring the pictures it produced.
  *
  * Companion to {@link partsOf} for the assistant role only. `partsOf` turns an
@@ -173,14 +176,40 @@ export function assistantText(blocks: readonly ContentBlock[]): string {
 }
 
 /**
+ * Thinking text of one assistant turn, in block order.
+ *
+ * The wire field holds one string, so the blocks are joined exactly the way
+ * {@link assistantText} joins visible text. Only a turn that actually thought
+ * yields a non-empty result, which is what keeps the field off messages with
+ * nothing to replay.
+ * @param blocks - model-facing blocks of one assistant message.
+ * @returns the turn's reasoning text, empty when it produced none.
+ */
+function assistantReasoning(blocks: readonly ContentBlock[]): string {
+  let reasoning = ''
+  for (const block of blocks) {
+    if (block.type !== 'reasoning') continue
+    reasoning += block.text
+  }
+  return reasoning
+}
+
+/**
  * Project one assistant message, including its tool calls.
+ *
+ * Reasoning is replayed only on request. The gateway derives its own thinking
+ * for every turn and may reject a client-supplied copy with a 400, so sending
+ * the field unconditionally would put every request at that risk to save one
+ * round of thinking; `replayReasoning` opts in where the trade is wanted.
  * @param content - assistant content blocks.
  * @param _resolveImage - unused: assistant images are never replayed.
+ * @param replayReasoning - echo the turn's reasoning as `reasoning_content`.
  * @returns the wire message, or undefined when it would carry nothing.
  */
 function assistantMessage(
   content: readonly ContentBlock[],
   _resolveImage: ImageDataUrlResolver | undefined,
+  replayReasoning: boolean,
 ): ChatMessage | undefined {
   // Assistant images are never sent back. The harness calls `ImageBlock`
   // role-neutral, but assistant-side images are forward compatibility rather than
@@ -189,6 +218,9 @@ function assistantMessage(
   // picture the model itself produced on every later turn — which is exactly how
   // one generated image doubles the request body forever.
   const text = assistantText(content)
+  // Read only when asked for, so the default path keeps emitting exactly the
+  // fields it emitted before this option existed.
+  const reasoning = replayReasoning ? assistantReasoning(content) : ''
   const toolCalls: ChatToolCall[] = []
   for (const block of content) {
     if (block.type !== 'tool-call') continue
@@ -198,12 +230,15 @@ function assistantMessage(
       function: { name: block.name, arguments: block.arguments },
     })
   }
-  // An assistant turn that produced neither visible text nor a tool call
-  // (reasoning only) has nothing to replay; providers reject an empty turn.
-  if (text === '' && toolCalls.length === 0) return undefined
-  return toolCalls.length === 0
+  // An assistant turn that produced neither visible text, a tool call, nor
+  // replayed reasoning has nothing to send; providers reject an empty turn.
+  if (text === '' && toolCalls.length === 0 && reasoning === '') return undefined
+  const message: ChatMessage = toolCalls.length === 0
     ? { role: 'assistant', content: text }
     : { role: 'assistant', content: text, tool_calls: toolCalls }
+  // Omitted rather than sent as `''`: an empty `reasoning_content` would claim
+  // the turn reasoned and thought nothing, and strict gateways reject it.
+  return reasoning === '' ? message : { ...message, reasoning_content: reasoning }
 }
 
 /**
@@ -246,12 +281,14 @@ interface Projection {
  * Project one request message onto a Chat Completions message.
  * @param message - harness request message.
  * @param resolveImage - route image resolver, absent for text-only routes.
+ * @param replayReasoning - echo assistant reasoning as `reasoning_content`.
  * @returns the wire message and any images to append after it, or undefined
  * when the message would carry nothing.
  */
 function toChatMessage(
   message: RequestMessage,
   resolveImage: ImageDataUrlResolver | undefined,
+  replayReasoning: boolean,
 ): Projection | undefined {
   switch (message.role) {
     case 'system': {
@@ -273,7 +310,7 @@ function toChatMessage(
       return { wire: { role: 'user', content: contentOf(text, images) }, hoisted: [] }
     }
     case 'assistant': {
-      const wire = assistantMessage(message.content, resolveImage)
+      const wire = assistantMessage(message.content, resolveImage, replayReasoning)
       return wire === undefined ? undefined : { wire, hoisted: [] }
     }
     case 'tool': {
@@ -307,12 +344,21 @@ export function mergeSystem(system: string, existing: string): string {
  *
  * A one-shot `options.system` becomes the leading system message; when the
  * history already starts with one, the two texts merge instead of competing.
+ *
+ * `replayReasoning` is off by default: echoing the model's own thinking back is
+ * optional conduct that a strict gateway may reject, so the safe projection is
+ * the one that never sends it. A caller turns it on per route where losing the
+ * chain-of-thought across a tool call costs more than that risk.
  * @param options - fully assembled request.
+ * @param resolveImage - image resolver, absent for text-only routes.
+ * @param replayReasoning - echo each assistant turn's reasoning as
+ * `reasoning_content`.
  * @returns OpenAI Chat Completions messages, in conversation order.
  */
 export function toChatMessages(
   options: GenerateOptions,
   resolveImage?: ImageDataUrlResolver,
+  replayReasoning = false,
 ): unknown[] {
   const messages: ChatMessage[] = []
   // One assistant turn may issue several tool calls, whose results arrive as a
@@ -327,7 +373,7 @@ export function toChatMessages(
     lifted = []
   }
   for (const message of options.messages) {
-    const converted = toChatMessage(message, resolveImage)
+    const converted = toChatMessage(message, resolveImage, replayReasoning)
     if (converted === undefined) continue
     if (converted.wire.role !== 'tool') flushLifted()
     messages.push(converted.wire)

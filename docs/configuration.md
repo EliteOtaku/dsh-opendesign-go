@@ -17,7 +17,7 @@
 | `modelParamsJson` | 「可用模型」每行的「改参数」 |
 | `alignBaselineJson` | 对账卡片的「对齐当前周期」按钮 |
 
-**其余字段需要编辑 profile 条目的 config 块**：`apiKeyEnv`、`autoSwitch`、`sessionRef`、`workspaceId`、`baseURL`、`requestTimeoutMs`、`streamIdleTimeoutMs`、`planOverrides`、`recoveredEnabled`、`recoveredProviders`。它们都已被 schema 声明并参与运行时判定，只是客户端目前没有提供输入控件。
+**其余字段需要编辑 profile 条目的 config 块**：`apiKeyEnv`、`autoSwitch`、`sessionRef`、`workspaceId`、`baseURL`、`requestTimeoutMs`、`streamIdleTimeoutMs`、`planOverrides`、`recoveredEnabled`、`recoveredProviders`、`chatReplayReasoning`。它们都已被 schema 声明并参与运行时判定，只是客户端目前没有提供输入控件。
 
 ## 用户可配置字段
 
@@ -27,6 +27,7 @@
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | 关闭时撤销 provider 路由，模型从会话选择器消失。插件本身不卸载，设置页仍然可达 |
 | `protocol` | `'chat'` \| `'responses'` | `'chat'` | 请求走哪条接口。`chat` 用 `POST {baseURL}/chat/completions`，`responses` 用 `POST {baseURL}/responses` |
+| `chatReplayReasoning` | boolean | `false` | 是否把历史轮次的思考作为 `reasoning_content` 回写进请求。默认关闭，理由见下文「思考回放」 |
 | `baseURL` | string | `https://amr-link.open-design.ai/v1` | 推理网关基址 |
 | `requestTimeoutMs` | number | `1800000` | 单次请求总超时，覆盖建连到流式结束 |
 | `streamIdleTimeoutMs` | number | `300000` | 流式读取空闲超时的声明值。当前实现只按 `requestTimeoutMs` 判定超时，此字段暂未参与判定 |
@@ -43,6 +44,16 @@
 - 必须是非空、绝对的 `http` / `https` URL；
 - 不能带查询串（`?`）或片段（`#`）——适配器自己在末尾拼接 `/chat/completions` 或 `/responses`，带查询串会让请求目标静默变形，所以直接拒绝；
 - 末尾斜杠会被去掉。
+
+### 思考回放
+
+`chatReplayReasoning` 决定请求里要不要带上历史轮次的思考内容（`reasoning_content`）。
+
+默认关闭。该字段不属于 OpenAI 兼容协议，严格校验的网关会以 400 拒收整个请求，所以开启等于用每个请求的可用性去换一点思考连续性。
+
+开启后，助手消息在该轮产出过思考时会带上该字段，模型下一轮能看到自己刚才的推理过程；工具调用轮尤其受益，因为一次工具往返会把思考打断。历史里没有思考块时字段不出现，不会报错。
+
+本轮没有变化的默认路径不读思考块，请求体与关闭该选项前逐字节一致。
 
 ### 显示
 

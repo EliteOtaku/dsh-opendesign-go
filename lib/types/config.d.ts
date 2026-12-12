@@ -143,6 +143,10 @@ export interface LiveConfig {
     readonly streamIdleTimeoutMs: {
         get(): number;
     };
+    /** Whether earlier reasoning is sent back on assistant turns. */
+    readonly chatReplayReasoning: {
+        get(): boolean;
+    };
 }
 /**
  * Read the live configuration into one plain snapshot.

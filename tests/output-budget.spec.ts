@@ -1,12 +1,36 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_DECLARED_RESERVE_FRACTION,
   MIN_OUTPUT_TOKENS,
   OUTPUT_RESERVE_FRACTION,
+  declaredOutputReservation,
   estimatePromptTokens,
   fitMaxTokens,
   reservedOutputTokens,
   usableInputTokens,
 } from '../src/output-budget.ts'
+import { MODEL_DEFAULTS } from '../src/model-params.ts'
+
+/** Compaction headroom the host keeps beyond the declared reservation. */
+const HOST_HEADROOM_TOKENS = 65_536
+
+/** Window fraction the host uses as its own upper bound on the threshold. */
+const HOST_THRESHOLD_RATIO = 0.8
+
+/**
+ * The threshold `@deepseek-ai/dsh-compaction-basic` derives from what we declare.
+ *
+ * Mirrors `resolveCompactSpec` in that package: the message budget is the window
+ * minus the declared reservation, the pressure budget is that minus the host's
+ * headroom, and the threshold is the smaller of the ratio bound and the pressure
+ * bound. Kept here rather than in `src` because the host owns the formula; the
+ * plugin only owns the numbers it hands over.
+ */
+function hostThreshold(contextWindow: number, reserved: number): number {
+  const messageBudget = contextWindow - reserved
+  const pressure = messageBudget - HOST_HEADROOM_TOKENS
+  return Math.floor(Math.min(contextWindow * HOST_THRESHOLD_RATIO, pressure))
+}
 
 describe('output budget', () => {
   it('reserves a quarter of the window, capped by the model output limit', () => {
@@ -19,10 +43,10 @@ describe('output budget', () => {
     expect(OUTPUT_RESERVE_FRACTION).toBe(0.25)
   })
 
-  it('reports the input budget, which is what the harness measures against', () => {
-    // Reporting the advertised window instead makes every compaction decision
-    // late by the reservation, which is how a conversation at 60% of the window
-    // was still refused as too long.
+  it('reports the input budget the settings page shows', () => {
+    // 1M window with 384K output: a reply may reserve 250K, so 750K of prompt is
+    // what the user can fill. That annotation is display only — the host derives
+    // its own budget from the advertised window and the declaration below.
     expect(usableInputTokens(1_000_000, 384_000)).toBe(750_000)
     expect(usableInputTokens(1_000_000, 64_000)).toBe(936_000)
     // A model advertising an output as large as its window must not report zero.
@@ -105,5 +129,48 @@ describe('output budget', () => {
     // them makes every estimate a third too small.
     expect(withTools - withoutTools).toBeGreaterThanOrEqual(1_000)
     expect(withTools - withoutTools).toBeLessThanOrEqual(1_100)
+  })
+})
+
+describe('declared capacity', () => {
+  it('declares the output a request may actually ask for', () => {
+    // 1M window, 384K output: the advertised cap is the reservation, so the host
+    // keeps a 616K message budget rather than a 500K one it never had.
+    expect(declaredOutputReservation(1_000_000, 384_000)).toBe(384_000)
+    // A smaller output cap is declared as is.
+    expect(declaredOutputReservation(1_000_000, 64_000)).toBe(64_000)
+    // 1M window, 524288 output: half the window is the ceiling, so the message
+    // budget never collapses to nothing.
+    expect(declaredOutputReservation(1_000_000, 524_288)).toBe(500_000)
+    // 256K window advertising 256K output: the old quarter rule declared 64K and
+    // left the host subtracting a reservation the window could not afford twice.
+    expect(declaredOutputReservation(262_144, 262_144)).toBe(131_072)
+    expect(MAX_DECLARED_RESERVE_FRACTION).toBe(0.5)
+  })
+
+  it('lands the host trigger where 0.1.9 said it should be', () => {
+    // Before: window declared net of the reservation (750,000) plus the
+    // reservation again (250,000) meant the host subtracted it twice.
+    expect(hostThreshold(750_000, 250_000)).toBe(434_464)
+    // After: 1,000,000 - 616,000 - 65,536 = 550,464, a 2.1% margin under the
+    // documented 562,500 (0.75 x the 750K input budget).
+    const declared = declaredOutputReservation(1_000_000, 384_000)
+    expect(hostThreshold(1_000_000, declared)).toBe(550_464)
+    expect(Math.abs(550_464 - 562_500) / 562_500).toBeLessThan(0.03)
+  })
+
+  it('keeps a full-length reply fitting at every seeded model', () => {
+    // The invariant the window arithmetic exists for: when the host compacts,
+    // the room left is at least the output a request may reserve, so compaction
+    // never schedules a request the provider would refuse.
+    for (const [model, params] of Object.entries(MODEL_DEFAULTS)) {
+      const reserved = declaredOutputReservation(params.contextWindow, params.maxTokens)
+      const threshold = hostThreshold(params.contextWindow, reserved)
+      expect(reserved, model).toBeGreaterThan(0)
+      expect(reserved, model).toBeLessThanOrEqual(params.contextWindow / 2)
+      // A non-positive threshold would make the host reject the route outright.
+      expect(threshold, model).toBeGreaterThan(0)
+      expect(params.contextWindow - threshold, model).toBeGreaterThanOrEqual(reserved)
+    }
   })
 })

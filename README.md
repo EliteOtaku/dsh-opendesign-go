@@ -2,11 +2,11 @@
 
 > **维护状态：已停止维护（2026-12-12）。**
 >
-> 我最近比较忙，没有精力继续维护和开发这个插件。之后的宿主版本适配、缺陷修复和新功能都不会再跟进，`0.1.24` 是最后一个版本。
+> 我最近比较忙，没有精力继续维护和开发这个插件。之后的宿主版本适配、缺陷修复和新功能都不会再跟进，`0.1.25` 是最后一个版本。
 >
 > 它现在还能装、还能用，只是不会再变了。如果你还需要它，请直接 fork 一份自己维护：MIT 许可，改什么、发不发版都不用问我。
 >
-> 已知的最后一处不兼容：DSH `0.2.3-alpha.2` 起 `@deepseek-ai/dsh-llm` 不再导出 `assertUsableApiKey`，插件在这之后的宿主上会加载失败，原因见 [#10](https://github.com/EliteOtaku/dsh-opendesign-go/issues/10)，可用改法见 [#11](https://github.com/EliteOtaku/dsh-opendesign-go/pull/11)。
+> `0.1.25` 是一次收尾发版：把 `@deepseek-ai/dsh-llm` 在 `0.2.3-alpha.2` 起移除的 `assertUsableApiKey` 收回插件自己（[PR #11](https://github.com/EliteOtaku/dsh-opendesign-go/pull/11)，作者 StillMi），于是 DSH `0.2.3-alpha.2` 与 `0.3.x` 上也能加载了。
 >
 > 已经提了 issue / PR 但还在等回复的朋友，抱歉久等。回复都写在各自的讨论串里了，感谢你们的厚爱。
 
@@ -53,7 +53,7 @@
 
 | 项 | 结论 | 验证方式 |
 | --- | --- | --- |
-| 宿主版本 | `0.2.0-rc.1`、`0.2.0-rc.2`、`0.2.1-rc.2` 三版全部通过 | `npm run test:hosts`，每版在临时目录装齐 12 个 peer，再查符号 / 类型 / 挂载三层 |
+| 宿主版本 | `0.2.0-rc.1`、`0.2.0-rc.2`、`0.2.1-rc.2`、`0.2.2-alpha.2`、`0.3.0-rc.1` 五版全部通过 | `npm run test:hosts`，每版在临时目录装齐 13 个 peer，再查符号 / 类型 / 挂载三层 |
 | 网关上下文 | 真实窗口 1,048,576 token，未缩容 | 二分探测：喂 1,036,038 token 返 200，1,053,038 返 400 |
 | 图片输入 | 声明 `image` 的 12 个模型全部能收图并正确识别 | 逐模型发同一张纯色 PNG，直连与经中间件两条链路各跑一遍 |
 | 三条协议 | `chat/completions`、`responses`、Anthropic `messages` 都能流式、带工具、带图；思考内容只有 Responses 是被改写的摘要 | 同一批 prompt 各跑一遍，逐事件比对形状与 `reasoning_tokens`；Anthropic 另验 `x-api-key`/`anthropic-version` 头与 `thinking` 开关 |
@@ -85,7 +85,7 @@ CI 有五个作业：Windows 与 Ubuntu 各跑 Node 24 和 22.19，加一个独�
 
 - **图片请求缩放**（0.1.19）。先按宿主定义的 `imageRequestTarget` 声明本路由要的尺寸与字节上限，再用 `attachments.readImageRequest` 取缩放后的请求版本——和 `dsh-llm-deepseek`、`dsh-llm-pi-ai` 一样取 2048² / 1 MiB。实测那个会话的请求体从 55.06 MB 降到 30.48 MB，28 张里 11 张会变小，图片全都还在。缩放解决不了的再按 `IMAGE_OFFLOAD_REQUIRED` 契约交给 `dsh-compaction-image-offload`：抛一个带 `offloadImages: N` 的错误，由宿主记 `image/offload` 事件后重试。不自己丢是因为没记录的投影会让会话日志与实际发送的内容不一致——日志说那轮带了图，模型其实没看到。预算 20 MiB / 60 张，按 8 MiB 与 20 张整块前进，避免每轮多丢一张把 prompt 缓存打断。只统计 `user` 与 `tool` 里的图：`assistant` 里的图既不发送也不可 offload，算进来会要求一次永远无法完成的操作。
 - **生图模型**（0.1.19）。目录快照多记 `imageIds` 标出哪些 id 是生图模型；它们由 `opendesign_generate_image` 工具调用，改走 `POST /images/generations`，返回的 base64 经 `attachments.saveImage` 落成持久引用，**作为工具结果**回到会话。做成工具而不是贴进 assistant 消息，是因为三条都要求如此：官方两个适配器把 assistant 图片判 `UNSUPPORTED_CONTENT`，宿主的 offload 只扫 `user`/`tool` 事件，而被计入预算却无法 offload 的图会让会话卡在修不好的状态里。工具结果三条都满足——模型看得到图，会话重了能 offload，画廊照常渲染。它们不出现在会话的模型选择器里（`listModels` 过滤掉），因为生图没有文本可流式返回；设置页仍按目录列出它们，只是不再额外标注——行里没有上下文/输出参数和「改参数」按钮，这本身已经说明它不是对话模型。
-- **输出预留**（0.1.9）。报给宿主的窗口改成**输入预算** `窗口 − max(输出上限, 窗口/4)`，1M 窗口 + 384K 输出的模型报 750,000；真正发出的 `max_tokens` 按本次请求的实际输入钳制，输入占满时省略该字段。图片按每张 1,024 token 计——按 base64 长度算会高估三个数量级。工具声明也计入：本机真实工具集是 326 个声明、约 163K token，占窗口 15.6%。
+- **输出预留**（0.1.9，0.1.25 修正）。报给宿主的是**公布的窗口**，输出预留单独用 `min(输出上限, 窗口/2)` 上报，宿主自己再按 `窗口 − 预留 − 65,536` 算压缩阈值。0.1.9 当时先把窗口扣成「输入预算」再上报，宿主又扣一次预留，1M + 384K 输出的模型压到 434,464 就触发；修正后是 550,464。设置页的「可用输入」仍按 `窗口 − min(输出上限, 窗口/4)` 标注，只用于显示，不再上送。真正发出的 `max_tokens` 按本次请求的实际输入钳制，输入占满时省略该字段。图片按每张 1,024 token 计——按 base64 长度算会高估三个数量级。工具声明也计入：本机真实工具集是 326 个声明、约 163K token，占窗口 15.6%。
 - **工具侧图片**（0.1.7 → 0.1.8）。先是让 `tool` 消息也走图片解析器，之后发现 `tool` 角色承载非文本部件缺乏共识——Chat Completions 规范没有约定它，各家重建实现各行其是。现在 `tool` 消息只发文本，图片提取到紧随其后的 `user` 消息，并由一句 `(Image content from the preceding tool result.)` 标明来源。
 - **配置写入**（0.1.7）。写入前先读该 entry 当前的值，相等就直接返回；短路放在重试循环内部，每次重写前重新读，`revision` 围栏语义不变。写入失败不再死重试 12 次，只有 `SETTINGS_CONFLICT` 值得重试一次。加上 5 分钟节流，实测写入量从约 1814 + 1440 次/天降到各 288 次/天。
 - **模态来源**（0.1.6）。删掉 `catalog.ts` 里那份会分叉的模态字段，会话选择器、参数解析、请求门控统一读 `MODEL_DEFAULTS`。测试强制把 14 个模型分进「支持图片」与「仅文本」两组，并要求并集等于全集，漏写一个就失败。
@@ -146,12 +146,13 @@ npm 包把构建产物和依赖版本一起锁定。GitHub 方式也能用（填
 
 配置写在插件自己的 profile 条目 `opendesign-go` 下，命名空间为 `llm-opendesign-go`。所有字段都是 `volatile()` 引用，改完即时生效，不需要重启。
 
-设置页直接可改的是：启用开关、接口协议、输入框额度条开关、额度来源、账号列表（含每账号的 `workspaceId`）、模型开关、每模型参数、对账基准。其余字段（`apiKeyEnv`、`baseURL`、`requestTimeoutMs`、`streamIdleTimeoutMs`、`autoSwitch`、`sessionRef`、`workspaceId`、`planOverrides`、`recoveredEnabled`、`recoveredProviders`）目前需要编辑 profile 条目的 config 块。
+设置页直接可改的是：启用开关、接口协议、输入框额度条开关、额度来源、账号列表（含每账号的 `workspaceId`）、模型开关、每模型参数、对账基准。其余字段（`apiKeyEnv`、`baseURL`、`requestTimeoutMs`、`streamIdleTimeoutMs`、`autoSwitch`、`sessionRef`、`workspaceId`、`planOverrides`、`recoveredEnabled`、`recoveredProviders`、`chatReplayReasoning`）目前需要编辑 profile 条目的 config 块。
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `enabled` | `true` | 关闭后插件提供的模型从会话选择器中移除 |
 | `protocol` | `chat` | 请求走哪条接口：`chat` 是 `POST {baseURL}/chat/completions`，`responses` 是 `POST {baseURL}/responses`。默认 `chat`，因为只有它返回模型自己的完整思维链 |
+| `chatReplayReasoning` | `false` | 是否把历史轮次的思考内容作为 `reasoning_content` 回写进请求。默认关闭：该字段不属于 OpenAI 兼容协议，严格校验的网关会拒收。开启后工具调用轮可以沿用上一轮的思考 |
 | `apiKeyEnv` | `OPENDESIGN_API_KEY` | 凭据引用名。插件按这个名字向 DSH 凭据服务（或启动环境变量）取 API Key，配置里不放密钥明文 |
 | `accounts` | `[]` | 账号列表，每项含 `id`、`name`、`apiKeyEnv`、可选 `workspaceId`。第一项是当前账号，顺序即故障切换顺序；上限 20 个 |
 | `autoSwitch` | `false` | 开启后，当前账号遇到凭据被拒或额度耗尽时按列表顺序尝试下一个账号 |

@@ -586,6 +586,40 @@ describe('OpenDesignAdapter.stream', () => {
       },
     ])
   })
+
+  it('clamps the sent output reservation to the room the prompt leaves', async () => {
+    // No caller cap: the request asks for the model's advertised output. The
+    // provider checks `prompt + max_tokens` against the window, so the cap has to
+    // shrink as the prompt grows — declaring the advertised window to the host
+    // (0.1.25) moved the compaction trigger later, which makes this clamp the
+    // only thing standing between a long conversation and a refused request.
+    // A fresh Response per call: one body cannot be read twice, and this test
+    // sends two requests through the same adapter.
+    const fetchMock = vi.fn(async () => sse([
+      JSON.stringify({ choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] }),
+      '[DONE]',
+    ]))
+    vi.stubGlobal('fetch', fetchMock)
+    const adapter = new OpenDesignAdapter({
+      config: () => ({ ...CONFIG, modelParams: { [MODEL]: { contextWindow: 8_192, maxTokens: 8_192 } } }),
+      resolveApiKey: async () => 'sk-test',
+    })
+
+    await collect(adapter.stream(request({
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'a'.repeat(3_500) }] }],
+    })))
+    const clamped = JSON.parse(String(fetchMock.mock.calls[0]![1].body))
+    // ~1000 prompt tokens out of the 8192 window, so the cap keeps the rest.
+    expect(clamped.max_tokens).toBeGreaterThan(7_000)
+    expect(clamped.max_tokens).toBeLessThan(8_192)
+
+    // A prompt that leaves room still gets the advertised cap minus its own
+    // estimate, which is a handful of tokens for this message.
+    await collect(adapter.stream(request()))
+    const full = JSON.parse(String(fetchMock.mock.calls[1]![1].body))
+    expect(full.max_tokens).toBeGreaterThanOrEqual(8_100)
+    expect(full.max_tokens).toBeLessThanOrEqual(8_192)
+  })
 })
 
 describe('toChatMessages', () => {
@@ -749,14 +783,14 @@ describe('OpenDesignAdapter.resolveModel', () => {
     expect(resolved.reasoning?.efforts.length).toBeGreaterThan(0)
   })
 
-  it('reports the input budget, not the advertised window', async () => {
-    // The provider checks `input + max_tokens` against the window while the
-    // harness only ever measures input. Reporting the advertised window makes
-    // every compaction decision late by the output reservation, which is how a
-    // conversation at 60% of the window was refused as too long.
+  it('reports the advertised window and the output a request may reserve', async () => {
+    // The host subtracts `defaultMaxTokens` from `contextWindow` itself before
+    // deriving its compaction threshold, so sending a window already net of the
+    // reservation deducted it twice: 434,464 instead of the 550,464 this window
+    // leaves for input before a full-length reply stops fitting.
     const resolved = await adapterWith().resolveModel('dsh-opendesign-go', MODEL)
-    expect(resolved.context?.contextWindow).toBe(750_000)
-    expect(resolved.defaultMaxTokens).toBe(250_000)
+    expect(resolved.context?.contextWindow).toBe(1_000_000)
+    expect(resolved.defaultMaxTokens).toBe(384_000)
   })
 })
 

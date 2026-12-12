@@ -10,9 +10,10 @@ export type ImageDataUrlResolver = (attachment: unknown) => string | undefined;
 /**
  * Split one block list into visible text and inline images.
  *
- * Reasoning is deliberately not echoed back: the provider derives it per
- * request and rejects a client-supplied copy. Tool blocks are projected by the
- * caller, so they contribute nothing here.
+ * Reasoning is never part of the returned text: a user, system or tool turn has
+ * none, and an assistant turn replays it only through an explicit opt-in (see
+ * {@link toChatMessages}). Tool blocks are projected by the caller, so they
+ * contribute nothing here.
  *
  * An image the route cannot carry is replaced by its harness placeholder text
  * rather than throwing: a conversation that already contains an image must stay
@@ -27,12 +28,6 @@ export declare function partsOf(blocks: readonly ContentBlock[], resolveImage: I
     text: string;
     images: string[];
 };
-/**
- * Project one assistant message, including its tool calls.
- * @param content - assistant content blocks.
- * @param resolveImage - route image resolver, absent for text-only routes.
- * @returns the wire message, or undefined when it would carry nothing.
- */
 /**
  * Visible text of an assistant turn, ignoring the pictures it produced.
  *
@@ -59,10 +54,18 @@ export declare function mergeSystem(system: string, existing: string): string;
  *
  * A one-shot `options.system` becomes the leading system message; when the
  * history already starts with one, the two texts merge instead of competing.
+ *
+ * `replayReasoning` is off by default: echoing the model's own thinking back is
+ * optional conduct that a strict gateway may reject, so the safe projection is
+ * the one that never sends it. A caller turns it on per route where losing the
+ * chain-of-thought across a tool call costs more than that risk.
  * @param options - fully assembled request.
+ * @param resolveImage - image resolver, absent for text-only routes.
+ * @param replayReasoning - echo each assistant turn's reasoning as
+ * `reasoning_content`.
  * @returns OpenAI Chat Completions messages, in conversation order.
  */
-export declare function toChatMessages(options: GenerateOptions, resolveImage?: ImageDataUrlResolver): unknown[];
+export declare function toChatMessages(options: GenerateOptions, resolveImage?: ImageDataUrlResolver, replayReasoning?: boolean): unknown[];
 /**
  * Convert harness tool schemas into Chat Completions `tools`.
  *

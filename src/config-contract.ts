@@ -19,7 +19,7 @@ export const DISPLAY_NAME = 'OpenDesign Go'
  * a single file with no reliable path back to its own package, and the update
  * check needs a value it can compare without filesystem access.
  */
-export const PLUGIN_VERSION = '0.1.24'
+export const PLUGIN_VERSION = '0.1.25'
 
 /** Settings namespace this plugin installs and the Web page edits. */
 export const SETTINGS_NAMESPACE = 'llm-opendesign-go'
@@ -257,4 +257,14 @@ export interface OpenDesignConfig {
   readonly requestTimeoutMs: number
   /** Maximum idle interval while a stream read is outstanding. */
   readonly streamIdleTimeoutMs: number
+  /**
+   * Whether earlier reasoning is sent back on assistant turns.
+   *
+   * Off by default because `reasoning_content` is not part of the
+   * OpenAI-compatible contract: a gateway that validates strictly rejects the
+   * field. Turning it on lets a tool-calling round carry its reasoning into the
+   * next turn, which some models need to continue the same line of thought.
+   * Optional so the many existing literals of this interface stay valid.
+   */
+  readonly chatReplayReasoning?: boolean
 }

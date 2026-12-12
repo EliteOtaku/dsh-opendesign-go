@@ -2,9 +2,9 @@
 
 版本号与 GitHub 的 `vX.Y.Z` 标签一一对应。安装方式见 [README](README.md)。
 
-## 未发布
+## 0.1.25
 
-让插件在 DSH 0.3.0 上重新加载起来：`@deepseek-ai/dsh-llm` 在 0.3.0 移除了 `assertUsableApiKey`。
+最后一个版本。让插件在 DSH 0.3.0 上重新加载起来：`@deepseek-ai/dsh-llm` 在 0.3.0 移除了 `assertUsableApiKey`（[PR #11](https://github.com/EliteOtaku/dsh-opendesign-go/pull/11)，作者 StillMi）。
 
 ### 现象
 
@@ -32,9 +32,37 @@ DSH 0.3.0 把 `normalizeApiKey` 与 `assertUsableApiKey` 从 `@deepseek-ai/dsh-l
 
 ### 验证
 
-1. `npm run typecheck`、`npm run compile`、`npm run check:dist`、`npm test`（511 项）、`npm run verify:load` 全绿；devDependencies 仍是 0.2.1-rc.2，即老宿主回归。
+1. `npm run typecheck`、`npm run compile`、`npm run check:dist`、`npm test`（529 项）、`npm run verify:load` 全绿；devDependencies 仍是 0.2.1-rc.2，即老宿主回归。
 2. 逐项核对产物对宿主的全部具名导入在 0.3.0-rc.1 里是否存在：`dsh-llm` 16 项，`dsh-credentials`、`dsh-home-paths`、`dsh-launch-environment`、`dsh-tools` 各 1 项，除本次被移除的 `assertUsableApiKey` 外全部存在。也就是说，这一处就是 0.3.0 下唯一的阻塞点，别处不需要跟着改。
 3. 在 DSH 0.3.0-rc.1 实机上重载插件，宿主日志由 `already not running=1`（附上述 `SyntaxError`）变为 `already not running=0 newly not running=0 still stopped=0`，插件恢复挂载。
+
+### 额度读取连败后改为退避
+
+**现象**：额度源持续不通时，插件读满 6 次就放弃到会话结束，额度卡片冻结在最后一次数字上；只要配置不变，就再也不会读。
+
+**改法**：`readDue` 在达到上限后不再恒为 false，改为按 5 分钟 → 15 分钟 → 60 分钟退避继续读。24 小时的读取次数从 1441 次降到 31 次；来源恢复后最多 1 小时自动跟上。配置变化（含刷新按钮）不受退避影响，仍然立即读。
+
+**验证**：`tests/quota-cadence.spec.ts` 覆盖三档边界与 24 小时模拟（精确 31 次）；`tests/quota-refresh.spec.ts` 新增插件级失败路径，证明 `index.ts` 的接线真实生效。
+
+### 可选回放思考内容
+
+**现象**：一次工具调用之后的回合，模型看不到自己上一轮的推理，只能重新推一遍；长工具链里会丢掉原计划。
+
+**改法**：新增 `chatReplayReasoning`（默认 `false`，需编辑 profile 条目的 config 块）。开启后助手消息带上 `reasoning_content`，把该轮的思考回写给模型。默认关闭的理由：这个字段不属于 OpenAI 兼容协议，严格校验的网关会用 400 拒收整个请求。
+
+**验证**：与 HEAD 版本对比，默认路径投影出的消息数组逐字节一致；新增 `tests/reasoning-replay.spec.ts` 9 个用例，覆盖工具调用轮、仅思考轮、多块拼接、空串与无思考块不产生字段。
+
+### 压缩阈值修正
+
+**现象**：1M 窗口 + 384K 输出的模型在 434,464 就触发压缩，比设计意图（约 562,500）早 13%。
+
+**原因**：插件上报给宿主的是「窗口 − 输出预留」，而宿主 `compaction-basic` 自己还会再扣一次声明出的输出预留，同一次扣减做了两遍。
+
+**改法**：上报公布窗口，输出预留单独用 `min(输出上限, 窗口/2)` 上报。同一个模型的阈值变成 550,464。562,500 只能靠在插件里硬编码宿主的 65,536 headroom 换到，不值得为了 2.1% 把宿主的内部常量搬进来。128K 与 64K 输出档落到 800,000（宿主的 0.8 比例项生效）；`kimi-k2.7-code`（262,144 窗口）与 `minimax-m3.1-flash`（输出 = 半窗）不变。
+
+**风险**：阈值依赖宿主默认的 `headroomTokens = 65,536`，宿主改这个值，阈值 1:1 平移。半窗上限是为了避免「输出预留等于窗口」让宿主的 message budget 归零并抛 `TargetPressureConfigError`。
+
+**验证**：`tests/output-budget.spec.ts` 复现宿主公式（434,464 与 550,464 双双断言）并校验全部内置模型「阈值 > 0 且窗口剩余 ≥ 输出上限」；`tests/adapter.spec.ts` 更新容量断言并新增 `max_tokens` 钳制回归。
 
 ## 0.1.24
 

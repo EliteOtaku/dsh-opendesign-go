@@ -97,6 +97,7 @@ export const PlainConfig: z<OpenDesignConfig> = z.object({
   baseURL: z.string().default(DEFAULT_BASE_URL),
   requestTimeoutMs: z.number().default(DEFAULT_REQUEST_TIMEOUT_MS),
   streamIdleTimeoutMs: z.number().default(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
+  chatReplayReasoning: z.boolean().default(false),
 })
 
 /**
@@ -137,6 +138,7 @@ export const Config = z.object({
   baseURL: z.string().default(DEFAULT_BASE_URL).volatile(),
   requestTimeoutMs: z.number().default(DEFAULT_REQUEST_TIMEOUT_MS).volatile(),
   streamIdleTimeoutMs: z.number().default(DEFAULT_STREAM_IDLE_TIMEOUT_MS).volatile(),
+  chatReplayReasoning: z.boolean().default(false).volatile(),
 }) as unknown as z<Partial<OpenDesignConfig>, LiveConfig>
 
 /**
@@ -195,6 +197,8 @@ export interface LiveConfig {
   readonly requestTimeoutMs: { get(): number }
   /** Maximum idle interval while a stream read is outstanding. */
   readonly streamIdleTimeoutMs: { get(): number }
+  /** Whether earlier reasoning is sent back on assistant turns. */
+  readonly chatReplayReasoning: { get(): boolean }
 }
 
 /**
@@ -230,6 +234,7 @@ export function readConfig(config: LiveConfig): OpenDesignConfig {
     baseURL: migrateGatewayBaseURL(config.baseURL.get()),
     requestTimeoutMs: config.requestTimeoutMs.get(),
     streamIdleTimeoutMs: config.streamIdleTimeoutMs.get(),
+    chatReplayReasoning: config.chatReplayReasoning.get(),
   }
 }
 

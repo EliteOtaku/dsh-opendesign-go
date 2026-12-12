@@ -44,6 +44,7 @@ function liveConfigOf(values: OpenDesignConfig): LiveConfig {
     protocol: { get: () => values.protocol },
     requestTimeoutMs: { get: () => values.requestTimeoutMs },
     streamIdleTimeoutMs: { get: () => values.streamIdleTimeoutMs },
+    chatReplayReasoning: { get: () => values.chatReplayReasoning ?? false },
   }
 }
 
@@ -74,6 +75,7 @@ const DEFAULTS: OpenDesignConfig = {
   protocol: DEFAULT_PROTOCOL,
   requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
   streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  chatReplayReasoning: false,
 }
 
 describe('PlainConfig', () => {

@@ -41,7 +41,7 @@ import type {
 import { catalogRowsOf, isImageModel, parseCatalog } from './catalog.ts'
 import { DEFAULT_REASONING_EFFORT, REASONING_EFFORTS, paramsOf } from './model-params.ts'
 import type { ModelParamOverride, ModelParams } from './model-params.ts'
-import { estimatePromptTokens, fitMaxTokens, reservedOutputTokens, usableInputTokens } from './output-budget.ts'
+import { declaredOutputReservation, estimatePromptTokens, fitMaxTokens } from './output-budget.ts'
 import { DISPLAY_NAME, ANTHROPIC_VERSION, type OpenDesignConfig, type ProtocolId } from './config-contract.ts'
 import { toChatMessages, toChatTools } from './conversion.ts'
 import type { ImageDataUrlResolver } from './conversion.ts'
@@ -292,8 +292,8 @@ export class OpenDesignAdapter extends LlmAdapter {
         id: model,
         name: model,
         inputModalities: params.inputModalities,
-        context: { contextWindow: usableInputTokens(params.contextWindow, params.maxTokens) },
-        defaultMaxTokens: reservedOutputTokens(params.contextWindow, params.maxTokens),
+        context: { contextWindow: params.contextWindow },
+        defaultMaxTokens: declaredOutputReservation(params.contextWindow, params.maxTokens),
         reasoning,
       }
     }
@@ -307,13 +307,12 @@ export class OpenDesignAdapter extends LlmAdapter {
       // an image unless the resolved route names `image` explicitly, which made
       // "this model cannot see images" the reported symptom of a table mismatch.
       inputModalities: params.inputModalities,
-      // The harness compares conversation size against this number and never
-      // subtracts the output reservation, so it is told what input may fill.
-      // Reporting the advertised window here made every compaction decision
-      // late by the reservation, and a conversation at 60% of the window was
-      // still refused by the provider as too long.
-      context: { contextWindow: usableInputTokens(params.contextWindow, params.maxTokens) },
-      defaultMaxTokens: reservedOutputTokens(params.contextWindow, params.maxTokens),
+      // The harness declares the window and the reservation separately, and
+      // compaction-basic subtracts the reservation from it. Reporting the window
+      // net of the reservation made that subtraction happen twice and pulled the
+      // trigger from the intended ~75% of the input budget down to 58%.
+      context: { contextWindow: params.contextWindow },
+      defaultMaxTokens: declaredOutputReservation(params.contextWindow, params.maxTokens),
       reasoning,
     }
   }
@@ -651,7 +650,9 @@ function chatBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: options.model,
-    messages: toChatMessages(options, resolver),
+    // Reasoning is replayed only when the user asked for it: the field is not
+    // part of the OpenAI-compatible contract, so a gateway may reject it.
+    messages: toChatMessages(options, resolver, config.chatReplayReasoning === true),
     stream: true,
     stream_options: { include_usage: true },
   }
